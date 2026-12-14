@@ -1,54 +1,258 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TART instrument</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f5f4ee;color:#142f32;font:16px Roboto,Arial,sans-serif}main,header,nav{max-width:650px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;padding:20px 22px 16px;border-bottom:1px solid #cdd3ca}.brand{font-size:23px;font-weight:900;letter-spacing:-1px}.mark{display:inline-block;width:22px;height:19px;background:repeating-linear-gradient(115deg,#126b60 0 4px,transparent 4px 7px);margin-right:7px;vertical-align:middle}.badge{font:12px monospace;background:#e4eade;padding:7px 10px;border-radius:20px}main{padding:22px 18px 96px}h1{font-size:34px;letter-spacing:-1.5px;margin:0 0 18px}h2{font-size:18px;letter-spacing:-.45px;margin:22px 0 10px}.scope{background:#102c31;color:#fff;border-radius:18px;padding:21px 18px 15px}.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px}.label,small{font-size:13px}.muted{color:#adc7bb}.num{font-size:clamp(32px,10vw,52px);font-weight:500;letter-spacing:-2.5px;margin-top:8px;font-variant-numeric:tabular-nums}.unit{font-size:17px;letter-spacing:0;color:#b9cec4}canvas{display:block;width:100%;height:104px;margin-top:8px}.axis{display:flex;justify-content:space-between;color:#bed2c9;font:11px monospace}.temps{display:grid;grid-template-columns:1fr 1fr;gap:10px}.tile,.entry{background:#fff;border:1px solid #d8dcd3;border-radius:12px;padding:16px}.tile b{display:block;font-size:27px;letter-spacing:-1px;margin-top:10px}.tile small{display:block;color:#536960;margin-top:4px}.tempDot{color:#187d70}.rfDot{color:#9a653d}button{font:inherit;cursor:pointer}.action{display:block;width:100%;margin-top:19px;border:0;border-radius:12px;background:#145d53;color:white;padding:16px;font-weight:700}.entry{margin:10px 0;line-height:1.6}.entry small{color:#527066}nav{position:fixed;bottom:0;left:0;right:0;background:#f5f4ee;border-top:1px solid #cdd3ca;padding:8px 18px;gap:8px}nav button{flex:1;padding:12px;border:0;border-radius:10px;background:transparent;color:#45605a;font-size:14px}nav button[aria-pressed=true]{background:#dce8de;color:#124d45;font-weight:700}[hidden]{display:none!important}
-</style>
-<header><span class="brand"><i class="mark"></i>TART</span><span class="badge">Demo data</span></header>
-<main><section id="monitor"><h1>Measurement</h1><div class="scope"><div class="row"><span class="label">QCM resonance</span><span class="muted label" id="timer">Preview</span></div><div class="num"><span id="freq">9.99842</span> <span class="unit">MHz</span></div><canvas id="trace" role="img" aria-label="Simulated S11 magnitude dip around 10 MHz"></canvas><div class="axis"><span>9.98 MHz</span><span>S11 · dB</span><span>10.02 MHz</span></div></div>
-<h2>Temperature</h2><div class="temps"><div class="tile"><span class="label"><span class="tempDot">●</span> Sample</span><b><span id="sample">24.83</span> °C</b><small>NTC 1 · AIN0</small></div><div class="tile"><span class="label"><span class="rfDot">●</span> RF board</span><b><span id="board">26.14</span> °C</b><small>NTC 2 · AIN1</small></div></div><button class="action" id="run">Start 30 s demo scan</button></section>
-<section id="history" hidden><h1>Scan history</h1><div id="entries"></div></section></main>
-<nav aria-label="Main navigation"><button id="monitorTab" aria-pressed="true">Measurement</button><button id="historyTab" aria-pressed="false">Scan history</button></nav>
-<script>
-const el=id=>document.getElementById(id);
-let scans=[];
-try { scans=JSON.parse(localStorage.getItem('scans')||'[]'); } catch {}
-let started=0,interval=0,elapsed=0;
-function draw(){
- const c=el('trace'),w=c.clientWidth,h=c.clientHeight;
- if(!w)return;
- const scale=devicePixelRatio||1;
- c.width=w*scale;c.height=h*scale;
- const g=c.getContext('2d');g.scale(scale,scale);
- g.strokeStyle='#365052';g.lineWidth=1;
- for(let i=0;i<=6;i++){let x=i*w/6;g.beginPath();g.moveTo(x,0);g.lineTo(x,h);g.stroke()}
- for(let y=12;y<h;y+=27){g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke()}
- const center=(Number(el('freq').textContent)-9.98)/0.04;
- g.beginPath();for(let x=0;x<=w;x++){let u=x/w;let y=13+76/(1+Math.pow((u-center)/0.045,2))+1.3*Math.sin(u*63);if(x===0)g.moveTo(x,y);else g.lineTo(x,y)}
- g.strokeStyle='#a8edba';g.lineWidth=2.6;g.stroke();
-}
-function historyView(active){
- el('history').hidden=!active;el('monitor').hidden=active;
- el('monitorTab').setAttribute('aria-pressed',String(!active));el('historyTab').setAttribute('aria-pressed',String(active));
- el('entries').replaceChildren();
- if(!scans.length)el('entries').textContent='Completed demo scans appear here.';
- for(const scan of scans){const box=document.createElement('div');box.className='entry';
- const title=document.createElement('strong');title.textContent=new Date(scan.time).toLocaleString();
- const value=document.createElement('div');value.textContent=scan.freq+' MHz';
- const temp=document.createElement('small');temp.textContent='Sample '+scan.sample+' °C  ·  RF board '+scan.board+' °C';
- box.append(title,value,temp);el('entries').append(box)}
- if(!active)draw();
-}
-function stopScan(label){clearInterval(interval);interval=0;el('timer').textContent=label;el('run').textContent='Start 30 s demo scan'}
-function tick(){
- elapsed=Math.min(30,(Date.now()-started)/1000);
- el('freq').textContent=(9.99842-0.00008*elapsed/30).toFixed(5);
- el('sample').textContent=(24.83+0.12*elapsed/30).toFixed(2);
- el('board').textContent=(26.14+0.17*elapsed/30).toFixed(2);
- el('timer').textContent=Math.floor(elapsed)+' / 30 s';draw();
- if(elapsed>=30){scans.unshift({time:Date.now(),freq:el('freq').textContent,sample:el('sample').textContent,board:el('board').textContent});
- try{localStorage.setItem('scans',JSON.stringify(scans))}catch{}
- stopScan('Completed');historyView(!el('history').hidden)}
-}
-el('run').onclick=()=>{if(interval){stopScan('Cancelled');return}started=Date.now();el('run').textContent='Cancel demo scan';interval=setInterval(tick,250);tick()};
-el('monitorTab').onclick=()=>historyView(false);el('historyTab').onclick=()=>historyView(true);
-window.addEventListener('resize',draw);draw();
-</script></html>
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'"
+    />
+    <title>TART</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f8fafc;
+        color: #1b3650;
+        font:
+          16px Roboto,
+          Arial,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      header,
+      main,
+      nav {
+        max-width: 760px;
+        margin: auto;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 15px 18px;
+        border-bottom: 1px solid #dce5e7;
+        background: white;
+      }
+      .brand {
+        font-size: 24px;
+        letter-spacing: -1.3px;
+        font-weight: 900;
+      }
+      .brand i {
+        display: inline-block;
+        width: 24px;
+        height: 20px;
+        background: repeating-linear-gradient(
+          115deg,
+          #0f766e 0 4px,
+          transparent 4px 7px
+        );
+        margin-right: 7px;
+      }
+      main {
+        padding: 20px 16px 105px;
+      }
+      h1 {
+        font-size: 30px;
+        letter-spacing: -1.2px;
+        margin: 2px 0 18px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 18px 0 9px;
+      }
+      .card,
+      .hero,
+      fieldset {
+        padding: 17px;
+        border: 1px solid #dce5e7;
+        background: white;
+        border-radius: 14px;
+        margin: 10px 0;
+      }
+      .hero {
+        background: #193849;
+        color: white;
+      }
+      .hero strong {
+        font: 600 34px monospace;
+        display: block;
+        margin: 10px 0;
+      }
+      .muted,
+      small {
+        color: #526879;
+      }
+      .hero small {
+        color: #c8e1de;
+      }
+      .row,
+      .badges {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .badges span,
+      .tag {
+        display: inline-block;
+        background: #e1efea;
+        border-radius: 20px;
+        padding: 5px 9px;
+        color: #15574f;
+        font-size: 12px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .grid .card {
+        margin: 3px 0;
+      }
+      .metric {
+        display: block;
+        font: 600 22px monospace;
+        margin: 5px 0;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        font: inherit;
+        border: 1px solid #cadae0;
+        border-radius: 9px;
+        padding: 10px;
+        color: #193849;
+        background: white;
+        max-width: 100%;
+      }
+      button {
+        cursor: pointer;
+        min-height: 44px;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      .primary {
+        background: #0f6f66;
+        color: white;
+        border: 0;
+        font-weight: bold;
+        width: 100%;
+        margin: 7px 0;
+      }
+      .wide {
+        width: 100%;
+        margin: 4px 0;
+        text-align: left;
+      }
+      label {
+        display: block;
+        margin: 10px 0;
+      }
+      label input:not([type="checkbox"]),
+      label select,
+      label textarea {
+        display: block;
+        width: 100%;
+        margin-top: 5px;
+      }
+      nav {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        display: flex;
+        background: white;
+        border-top: 1px solid #dce5e7;
+        padding: 7px 4px;
+        z-index: 2;
+      }
+      nav button {
+        flex: 1;
+        font-size: 12px;
+        border: 0;
+        background: transparent;
+        padding: 7px 2px;
+      }
+      nav .active {
+        background: #e0efea;
+        color: #095d51;
+        font-weight: bold;
+      }
+      #notice {
+        position: fixed;
+        left: 5%;
+        right: 5%;
+        bottom: 74px;
+        background: #223d49;
+        color: white;
+        padding: 11px;
+        border-radius: 9px;
+        z-index: 5;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 175px;
+        touch-action: none;
+      }
+      table {
+        font-size: 13px;
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        padding: 7px;
+        text-align: left;
+        border-bottom: 1px solid #dce5e7;
+        white-space: nowrap;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      .state {
+        border-left: 5px solid #64748b;
+      }
+      .green {
+        border-color: #16a34a;
+      }
+      .amber {
+        border-color: #d97706;
+      }
+      .red {
+        border-color: #dc2626;
+      }
+      progress {
+        width: 100%;
+        accent-color: #0f766e;
+      }
+      small {
+        line-height: 1.5;
+      }
+      #mode {
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="brand"><i></i>TART</span
+      ><select id="mode">
+        <option value="user">Kişisel takip</option>
+        <option value="lab">Laboratuvar</option>
+      </select>
+    </header>
+    <main id="app"></main>
+    <div id="notice" hidden role="status"></div>
+    <nav id="nav"></nav>
+    <script src="science.js"></script>
+    <script src="app.js"></script>
+    <script src="views.js"></script>
+  </body>
+</html>
