@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
   }
   public void onCreate(Bundle state) {
     super.onCreate(state);
-    getWindow().setStatusBarColor(0xff193849);
+    getWindow().setStatusBarColor(0xff102d32);
     db = openOrCreateDatabase("tart.db", MODE_PRIVATE, null);
     db.execSQL("CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, " +
                "summary TEXT NOT NULL, body TEXT NOT NULL)");
@@ -79,6 +79,10 @@ public class MainActivity extends Activity {
     public void usb() {
       runOnUiThread(() -> vna.open());
     }
+    @JavascriptInterface
+    public void closeUsb(){ worker.submit(() -> vna.disconnect()); }
+    @JavascriptInterface
+    public void closeBle(){ runOnUiThread(() -> { radio.close(); emit("ble","Bağlı değil"); }); }
     @JavascriptInterface
     public void ble() {
       runOnUiThread(() -> radio.start());

@@ -147,7 +147,7 @@ function comparison(r, c) {
   };
 }
 function result() {
-  if (!current) return home();
+  if (!current) return dashboard();
   const r = current,
     c = r.curves[hindex] || r.curves[0],
     p = c.params,
@@ -189,10 +189,17 @@ function result() {
     ' Hz</b></div><div class="card">ΔΓ<b class="metric">' +
     fmt(cmp.dg, 0) +
     " Hz</b></div></div><p>Numune " +
-    fmt(r.temperature?.[0]) +
+    fmt((c.temperature || r.temperature)?.[0]) +
     " °C · RF " +
-    fmt(r.temperature?.[1]) +
+    fmt((c.temperature || r.temperature)?.[1]) +
     " °C</p>";
+  if (r.samples?.length)
+    s +=
+      "<small>" +
+      r.samples.length +
+      " çift sıcaklık kaydı · " +
+      fmt((r.samples.at(-1).time - r.samples[0].time) / 1000, 1) +
+      " sn</small>";
   if (cfg.mode === "lab") {
     s +=
       select("Eğri", "curve", ["G", "B", "|S11|"], curve) +
@@ -341,7 +348,7 @@ function drawResult() {
   if (comp.b) series.push(comp.b.raw.map((pt) => [pt[0], get(pt)]));
   plot("analysis", series, { mhz: true });
 }
-let trendSource = cfg.source;
+let trendSource = sourceLabel();
 function historyPage() {
   return (
     "<h1>Geçmiş ve trend</h1>" +
@@ -349,7 +356,14 @@ function historyPage() {
     select(
       "Trend veri kaynağı",
       "trendSource",
-      ["Demo", "Donanım", "Dosya"],
+      [
+        "Demo",
+        "Donanım",
+        "Dosya",
+        "USB + test NTC",
+        "Demo RF + BLE",
+        "Demo RF + test NTC",
+      ],
       trendSource,
     ) +
     select("Gün aralığı", "days", [7, 14], days) +
@@ -428,6 +442,9 @@ function exportPanel() {
         r.curves[0].h * 10,
       ) +
       btn("Özet CSV", "exportFile('summary')") +
+      (r.samples?.length
+        ? btn("Sıcaklık CSV", "exportFile('temperatures')")
+        : "") +
       btn("Ham CSV", "exportFile('csv')") +
       btn("Touchstone S1P", "exportFile('s1p')") +
       (r.curves.some((c) => c.raw[0].length === 9)
@@ -439,9 +456,15 @@ function exportFile(type) {
   let r = read($("exportId").value),
     c = r.curves.find((x) => x.h * 10 == $("exportH").value),
     data;
-  if (type === "summary") {
+  if (type === "temperatures") {
     data =
-      "harmonic,fr_Hz,df_Hz,gamma_Hz,dgamma_Hz,Q,D,Rm_ohm,t_num_C,t_rf_C\n" +
+      "time_ms,t_num_C,t_rf_C,source\n" +
+      r.samples
+        .map((p) => [p.time, ...p.values, r.source].join(","))
+        .join("\n");
+  } else if (type === "summary") {
+    data =
+      "harmonic,fr_Hz,df_Hz,gamma_Hz,dgamma_Hz,Q,D,Rm_ohm,t_num_C,t_rf_C,source,start_ms,end_ms\n" +
       r.curves
         .map((c) => {
           const p = c.params,
@@ -455,7 +478,10 @@ function exportFile(type) {
             p.Q,
             p.D,
             p.Rm,
-            ...r.temperature,
+            ...(c.temperature || r.temperature),
+            r.source,
+            c.startedAt,
+            c.endedAt,
           ].join(",");
         })
         .join("\n");
@@ -482,7 +508,7 @@ function exportFile(type) {
       "-" +
       type +
       "." +
-      (type === "summary" ? "csv" : type),
+      (["summary", "temperatures"].includes(type) ? "csv" : type),
     data,
   );
 }
@@ -513,15 +539,24 @@ function render() {
   $("mode").disabled = busy || page === "wizard";
   $("nav").innerHTML = [
     ["home", "Ölçüm"],
-    ["connection", "Bağlantı"],
+    ["connection", "Bağlantılar"],
     ["history", "Geçmiş"],
     ["files", "Dosyalar"],
   ]
-    .map(([k, t]) => btn(t, "go('" + k + "')", page === k ? "active" : ""))
+    .map(([k, t]) =>
+      btn(
+        icon(k) + t,
+        "go('" + k + "')",
+        page === k || (page === "calibration" && k === "connection")
+          ? "active"
+          : "",
+      ),
+    )
     .join("");
   $("app").innerHTML = {
-    home,
-    connection,
+    home: dashboard,
+    connection: connections,
+    calibration: calibrationPage,
     wizard,
     result,
     history: historyPage,
@@ -557,11 +592,6 @@ function render() {
     hindex = current.curves.findIndex((c) => c.h * 10 == v);
     render();
   });
-  if (page === "connection") {
-    const panel = document.createElement("div");
-    panel.innerHTML = btn("Deneysel sapma eşiklerini ayarla", "setBands()");
-    $("app").append(panel);
-  }
   if (page === "history") drawTrend();
   if (page === "result") drawResult();
   if (page === "files") {

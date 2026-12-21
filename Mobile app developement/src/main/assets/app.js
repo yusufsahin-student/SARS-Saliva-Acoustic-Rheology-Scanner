@@ -24,7 +24,7 @@ let cfg = Object.assign(
   {
     profile: profiles[0],
     source: "Demo",
-    mode: "user",
+    mode: "lab",
     top: "S11",
     hs: [1, 3],
     slot: 0,
@@ -123,9 +123,11 @@ function go(p) {
   )
     return;
   page = p;
+  window.scrollTo(0, 0);
   render();
 }
 function goBack() {
+  if (page === "calibration") return go("connection");
   if (page === "wizard" && step > 1 && step < 4) {
     step--;
     render();
@@ -148,20 +150,32 @@ function nativeEvent(k, v) {
       sample = j.t_num;
       board = j.t_rf;
       ts = tr = now;
+      sampleTest = boardTest = Boolean(j.test);
     } else if (j.uuid.startsWith("19b10001")) {
       sample = j.ok === 1 ? j.t : null;
       ts = now;
+      sampleTest = Boolean(j.test);
     } else if (j.uuid.startsWith("19b10002")) {
       board = j.ok === 1 ? j.t : null;
       tr = now;
+      boardTest = Boolean(j.test);
     }
+    collectPair();
     return;
   }
-  if (k === "usb") usb = v;
+  if (k === "usb" || k === "ble") logEvent(k.toUpperCase(), v);
+  if (k === "usb") {
+    if (recording && cfg.source === "Donanım" && v !== "Bağlı")
+      recording.interrupted = true;
+    usb = v;
+    diagnostic = "";
+  }
   if (k === "ble") {
     ble = v;
     if (v !== "Bağlı") {
-      ts = tr = 0;
+      ts = tr = pairedSample = pairedBoard = 0;
+      latestPair = null;
+      if (recording) recording.interrupted = true;
     }
   }
   if (k === "import") {
@@ -243,7 +257,52 @@ const real = {
     return a;
   },
 };
-const repo = () => (cfg.source === "Demo" ? mock : real);
+const hybrid = { temp: real.temp, sweep: mock.sweep };
+const repo = () =>
+  cfg.source === "Demo" ? mock : cfg.source === "BLE test" ? hybrid : real;
+let latestPair = null,
+  recording = null,
+  pairedSample = 0,
+  pairedBoard = 0,
+  sampleTest = false,
+  boardTest = false;
+function collectPair() {
+  if (ts <= pairedSample || tr <= pairedBoard || Math.abs(ts - tr) > 600)
+    return;
+  pairedSample = ts;
+  pairedBoard = tr;
+  if (![sample, board].every(Number.isFinite) || sampleTest !== boardTest) {
+    latestPair = null;
+    return;
+  }
+  latestPair = {
+    time: Math.max(ts, tr),
+    values: [sample, board],
+    test: sampleTest,
+  };
+  if (recording) recording.push(latestPair);
+}
+function freshPair() {
+  return (
+    ble === "Bağlı" &&
+    latestPair &&
+    Date.now() - latestPair.time < 3500 &&
+    real.temp().every(Number.isFinite)
+  );
+}
+function sourceLabel() {
+  if (cfg.source === "Demo") return "Demo";
+  if (cfg.source === "BLE test")
+    return latestPair?.test ? "Demo RF + test NTC" : "Demo RF + BLE";
+  return latestPair?.test ? "USB + test NTC" : "Donanım";
+}
+function combinedStatus() {
+  if (cfg.source === "Demo") return "Simülasyon · RF ve iki NTC";
+  if (!freshPair()) return "İki geçerli NTC paketi bekleniyor";
+  if (cfg.source === "Donanım" && usb !== "Bağlı")
+    return "NTC hazır · NanoVNA-H bekleniyor";
+  return sourceLabel() + " · iki NTC hazır";
+}
 function badges() {
   return (
     '<div class="badges"><span>' +
@@ -294,52 +353,6 @@ function openRecord(id) {
   page = "result";
   render();
 }
-function home() {
-  const rr = rows(),
-    r = rr[0];
-  return (
-    "<h1>Ölçüm merkezi</h1>" +
-    badges() +
-    '<div class="hero"><small>SON ÖLÇÜM</small><strong>' +
-    (r ? fmt(r.fr / 1e6, 5) + " MHz" : "— MHz") +
-    "</strong>" +
-    (r
-      ? esc(r.tag || r.kind) + " · " + esc(r.source)
-      : "İlk taramanız burada görünecek.") +
-    "</div>" +
-    btn("Yeni ölçüm başlat", "beginWizard()", "primary") +
-    profilePicker() +
-    (cfg.mode === "lab"
-      ? input("Aktif deney etiketi", "activeTag", cfg.tag)
-      : "") +
-    "<h2>Son kayıtlar</h2>" +
-    listHtml(rr.slice(0, 3))
-  );
-}
-function connection() {
-  return (
-    "<h1>Bağlantı ve kalibrasyon</h1>" +
-    badges() +
-    select("Veri kaynağı", "source", ["Demo", "Donanım"], cfg.source) +
-    (cfg.source === "Demo"
-      ? select(
-          "Simülasyon senaryosu",
-          "scenario",
-          Object.keys(loads),
-          cfg.scenario,
-        )
-      : '<div class="row">' +
-        btn("USB cihazını bağla", "Tart.usb()") +
-        btn("BLE cihazını ara", "Tart.ble()") +
-        "</div>") +
-    '<div id="thermal"></div><div class="card">' +
-    select("SOL kalibrasyon slotu", "slot", [0, 1, 2, 3, 4], cfg.slot) +
-    "<small>Donanım taramasından önce seçili slot geri çağrılır. Slot içeriğini cihaz üzerinde doğrulayın.</small></div>" +
-    select("Referans türü", "refKind", ["Saf su", "Kuru kristal"], refKind) +
-    btn("Referans taraması kaydet", "referenceScan()", "primary") +
-    labSettings()
-  );
-}
 function labSettings() {
   return (
     "<h2>Tarama ayarları</h2>" +
@@ -388,6 +401,37 @@ function thermal() {
     fmt(r) +
     " °C</b></div></div>"
   );
+}
+async function runDemo() {
+  if (busy) return;
+  const previous = cfg.source,
+    scenario = $("quickScenario").value;
+  cfg.source = "Demo";
+  busy = true;
+  step = 4;
+  page = "wizard";
+  progress = "Saf su referansı";
+  window.scrollTo(0, 0);
+  render();
+  try {
+    const ref = await acquire("Saf su", 0);
+    ref.scenario = "Su (Bazal)";
+    const r = await acquire("Numune", loads[scenario]);
+    r.ref = ref.id;
+    r.tag = r.scenario = scenario;
+    save(ref);
+    save(r);
+    current = r;
+    page = "result";
+    hindex = 0;
+  } catch (e) {
+    page = "home";
+    notify(e.message);
+  } finally {
+    cfg.source = previous;
+    busy = false;
+    render();
+  }
 }
 function beginWizard() {
   draft = {
@@ -442,7 +486,7 @@ function wizard() {
         ? input("Deney etiketi", "tag", draft.tag) +
           select("Tekrar", "repeat", [1, 2, 3, 4, 5], draft.repeat)
         : "") +
-      (cfg.source === "Demo"
+      (cfg.source !== "Donanım"
         ? select(
             "Simülasyon senaryosu",
             "scenario",
@@ -483,7 +527,9 @@ function wizard() {
   if (step === 4)
     return (
       s +
-      '<div class="card"><p id="progress">' +
+      '<div id="thermal"></div><p id="combinedStatus">' +
+      combinedStatus() +
+      '</p><div class="card"><p id="progress">' +
       esc(progress) +
       '</p><progress id="sweepProgress" value="0" max="100"></progress><canvas id="live"></canvas></div>'
     );
@@ -526,6 +572,8 @@ function stable() {
   );
 }
 function updateThermal() {
+  if ($("combinedStatus")) $("combinedStatus").textContent = combinedStatus();
+  if ($("bleTelemetry")) $("bleTelemetry").innerHTML = telemetry();
   if ($("thermal")) $("thermal").innerHTML = thermal();
   if (page === "wizard" && step === 3) {
     const now = Date.now();
@@ -541,19 +589,24 @@ setInterval(updateThermal, 1000);
 async function acquire(kind, load) {
   if (cfg.source === "Donanım" && usb !== "Bağlı")
     throw Error("Önce NanoVNA USB bağlantısını kurun.");
-  const before = repo().temp(),
-    stamp = Date.now(),
-    curves = [];
-  if (cfg.source === "Donanım") {
-    const reply = await command("recall " + cfg.slot);
-    if (/error|invalid|usage|unknown/i.test(reply))
-      throw Error("Kalibrasyon slotu yüklenemedi.");
-    Tart.control("PAUSE");
-  }
+  const demo = cfg.source === "Demo";
+  if (!demo && !freshPair())
+    throw Error("BLE bağlantısını ve iki NTC ölçümünü kontrol edin.");
+  const stamp = Date.now(),
+    curves = [],
+    source = sourceLabel();
+  const samples = demo ? [{ time: stamp, values: mock.temp() }] : [latestPair];
+  if (!demo) recording = samples;
   try {
+    if (cfg.source === "Donanım") {
+      const reply = await command("recall " + cfg.slot);
+      if (/error|invalid|usage|unknown/i.test(reply))
+        throw Error("Kalibrasyon slotu yüklenemedi.");
+    }
     for (const h of cfg.hs) {
       progress = h * 10 + " MHz · geniş tarama";
       if ($("progress")) $("progress").textContent = progress;
+      const startedAt = Date.now();
       let broad = await repo().sweep(h * 1e7, 100000, h, load),
         peak = broad.reduce((a, b) =>
           adm(a, cfg.top)[0] > adm(b, cfg.top)[0] ? a : b,
@@ -562,44 +615,63 @@ async function acquire(kind, load) {
       if ($("progress")) $("progress").textContent = progress;
       const raw = await repo().sweep(peak[0], Number(cfg.span), h, load),
         params = fit(raw, cfg.top);
-      curves.push({ h, raw, params });
+      curves.push({ h, raw, params, startedAt, endedAt: Date.now() });
+      if (demo) samples.push({ time: Date.now(), values: mock.temp() });
       if ($("sweepProgress"))
         $("sweepProgress").value = (100 * curves.length) / cfg.hs.length;
       plot("live", [raw.map((p) => [p[0], adm(p, cfg.top)[0]])]);
     }
+    if (!demo) {
+      const end = Date.now();
+      while (
+        Date.now() - end < 3500 &&
+        samples.at(-1).time < end &&
+        !samples.interrupted
+      )
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      if (
+        samples.interrupted ||
+        samples.at(-1).time < end ||
+        !freshPair() ||
+        samples.some(
+          (p, i) =>
+            p.test !== samples[0].test ||
+            (i && p.time - samples[i - 1].time > 3500),
+        )
+      )
+        throw Error(
+          "NTC akışı kesildi veya değişti. Bağlantıyı kontrol edip taramayı tekrarlayın.",
+        );
+    }
   } finally {
-    if (cfg.source === "Donanım") Tart.control("RESUME");
+    recording = null;
   }
-  let after = repo().temp();
-  if (cfg.source === "Donanım") {
-    const wait = Date.now(),
-      reconnect = ble !== "Bağlı" && before.every(Number.isFinite);
-    if (reconnect) Tart.ble();
-    while (
-      Date.now() - wait < (reconnect ? 14000 : 2500) &&
-      (ts < wait || tr < wait)
-    )
-      await new Promise((r) => setTimeout(r, 150));
-    after = [
-      ts >= wait ? real.temp()[0] : null,
-      tr >= wait ? real.temp()[1] : null,
-    ];
+  const mean = (points) =>
+    [0, 1].map(
+      (i) => points.reduce((sum, p) => sum + p.values[i], 0) / points.length,
+    );
+  for (const curve of curves) {
+    const within = samples.filter(
+      (p) => p.time >= curve.startedAt && p.time <= curve.endedAt,
+    );
+    const before = samples.filter((p) => p.time < curve.startedAt).at(-1);
+    const after = samples.find((p) => p.time > curve.endedAt);
+    curve.temperature = mean(
+      within.length ? within : [before, after].filter(Boolean),
+    );
   }
   return {
     id: stamp + "-" + Math.random().toString(36).slice(2, 8),
     time: stamp,
     profile: cfg.profile,
     kind,
-    source: cfg.source,
+    source,
     top: cfg.top,
     slot: cfg.slot,
-    scenario: cfg.source === "Demo" ? cfg.scenario : null,
+    scenario: cfg.source === "Donanım" ? null : cfg.scenario,
     curves,
-    temperature: before.map((v, i) =>
-      Number.isFinite(v) && Number.isFinite(after[i])
-        ? (v + after[i]) / 2
-        : null,
-    ),
+    samples,
+    temperature: mean(samples),
   };
 }
 function referenceKey(r) {
@@ -607,7 +679,7 @@ function referenceKey(r) {
     r.profile,
     r.source,
     r.top,
-    r.source === "Donanım" ? r.slot : null,
+    ["Donanım", "USB + test NTC"].includes(r.source) ? r.slot : null,
   ]);
 }
 function baseline(r) {
@@ -615,7 +687,7 @@ function baseline(r) {
   return id ? read(id) : null;
 }
 function save(r) {
-  const { curves, ...summary } = r;
+  const { curves, samples, ...summary } = r;
   Tart.save(
     r.id,
     JSON.stringify({
@@ -658,10 +730,11 @@ async function startScan(skip) {
     cfg.repeat = draft.repeat;
     persist();
     Object.assign(r, draft, {
+      scenario: r.scenario,
       skipped: skip,
       ref: baseline(r)?.id,
       cleanRef: localStorage.getItem("clean:" + referenceKey(r)),
-      tag: draft.tag || draft.sample,
+      tag: draft.tag || r.scenario || draft.sample,
     });
     current = r;
     save(r);
@@ -694,6 +767,8 @@ async function rinse() {
           : null;
       })
       .filter(Boolean);
+    if (r.source !== current.source || !diffs.length)
+      throw Error("Referans ve kontrol kaynağı uyuşmuyor.");
     finish(diffs);
   } catch (e) {
     notify(e.message);

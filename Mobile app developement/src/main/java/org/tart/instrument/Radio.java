@@ -6,6 +6,25 @@ import java.util.*;
 import org.json.*;
 
 final class Radio {
+  private static final ParcelUuid TEMPERATURE_SERVICE =
+      ParcelUuid.fromString("19b10000-e8f2-537e-4f6c-d104768a1214");
+
+  private static boolean matchesName(String name) {
+    return name != null &&
+        (name.startsWith("TART-TEMP") || name.equalsIgnoreCase("TARTads"));
+  }
+
+  private static boolean isTemperatureDevice(ScanResult result) {
+    ScanRecord record = result.getScanRecord();
+    if (record != null) {
+      List<ParcelUuid> services = record.getServiceUuids();
+      if (services != null && services.contains(TEMPERATURE_SERVICE))
+        return true;
+      if (record.getDeviceName() != null)
+        return matchesName(record.getDeviceName());
+    }
+    return matchesName(result.getDevice().getName());
+  }
   final MainActivity a;
   BluetoothLeScanner scanner;
   BluetoothGatt gatt;
@@ -30,7 +49,10 @@ final class Radio {
       if (adapter == null || !adapter.isEnabled())
         throw new Exception("Bluetooth kapalı");
       scanner = adapter.getBluetoothLeScanner();
-      scanner.startScan(scan);
+      ScanSettings settings = new ScanSettings.Builder()
+          .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+          .build();
+      scanner.startScan(null, settings, scan);
       a.emit("ble", "Aranıyor");
       handler.postDelayed(() -> {
         if (scanner != null) {
@@ -44,11 +66,13 @@ final class Radio {
   }
   final ScanCallback scan = new ScanCallback() {
     public void onScanResult(int t, ScanResult r) {
-      String name = r.getDevice().getName();
-      if (scanner != null && name != null && name.startsWith("TART-TEMP")) {
+      if (scanner != null && isTemperatureDevice(r)) {
         stop();
+        a.emit("ble", "Cihaz bulundu, bağlanıyor");
         gatt = r.getDevice().connectGatt(a, false, callbacks,
                                          BluetoothDevice.TRANSPORT_LE);
+        if (gatt == null)
+          a.emit("ble", "Bağlantı başlatılamadı");
       }
     }
     public void onScanFailed(int e) {
