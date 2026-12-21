@@ -619,7 +619,7 @@ async function acquire(kind, load) {
       if (demo) samples.push({ time: Date.now(), values: mock.temp() });
       if ($("sweepProgress"))
         $("sweepProgress").value = (100 * curves.length) / cfg.hs.length;
-      plot("live", [raw.map((p) => [p[0], adm(p, cfg.top)[0]])]);
+      if ($("live")) plot("live", [raw.map((p) => [p[0], adm(p, cfg.top)[0]])]);
     }
     if (!demo) {
       const end = Date.now();
