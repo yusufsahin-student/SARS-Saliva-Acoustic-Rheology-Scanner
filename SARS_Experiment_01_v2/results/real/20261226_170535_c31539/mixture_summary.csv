@@ -1,0 +1,2 @@
+mode,ratio,start_hz,stop_hz,points,vna_id,calibration_id,glycerol_mass_pct,replicates_total,replicates_trace_ok,replicates_temp_and_trace_ok,mean_dip_hz,sd_dip_hz,mean_min_s11_db,mean_delta_hz_vs_water,mean_sample_temp_c,mean_rf_temp_c,mean_reference_viscosity_mpa_s
+REAL,0:10,9950000,10050000,101,COM12: 1.2.42,cal-01,0.0,3,3,3,10015000,0.0,-3.985403730560004,0,10.95,10.95,1.275662485886215

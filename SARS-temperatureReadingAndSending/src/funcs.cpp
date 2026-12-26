@@ -90,7 +90,7 @@ bool readAdc(uint16_t mux, int16_t& sample) {
 
 void initializeADC() {
     pinMode(READY_PIN, INPUT_PULLUP);
-    if (!Wire.begin(SDA, SCL)) {
+    if (!Wire.begin(8, 9)) {
         Serial.println("Failed to initialize I2C.");
         return;
     }

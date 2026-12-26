@@ -1,0 +1,13 @@
+{
+  "app_version": "2.0",
+  "created_utc": "2026-12-26T14:10:00.002+00:00",
+  "mode": "REAL",
+  "is_synthetic": false,
+  "sample_load_ml": 3.0,
+  "reference_url": "https://kaspercalc.com/GlycerinViscosity.html",
+  "reference_method": "Log-bilinear interpolation of published Segur & Oberstar table, 0\u201370 C; not exact live calculator output",
+  "concentration_note": "Nominal volume ratios only. Mass fraction estimated using pure glycerin 1.26 and water 0.997 g/mL near 25 C. The fixed 3 mL applied load is protocol metadata, not a recipe input or measurement column.",
+  "frequency_metric": "Grid point of minimum 20 log10 |S11|; not a fitted intrinsic crystal resonance or viscosity",
+  "temperature_sync": "ESP32 sends both temperatures in one packet. Timestamp at host reception; average in sweep interval or nearest within 2 s. No hardware-level synchronized RF point timestamps.",
+  "calibration_note": "NanoVNA must be calibrated independently for the fixture and measurement span. Software does not calibrate or modify calibration slots."
+}
